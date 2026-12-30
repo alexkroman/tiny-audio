@@ -86,7 +86,7 @@ class TestCheckBlock:
             ),
             ("bash", "poetry run ta runpod plann\n", "no such command 'plann'"),
             ("bash", "poetry run ta eval --bogus\n", "No such option: --bogus"),
-            ("bash", "poetry run ta runpod deploy host notaport\n", "is not a valid int"),
+            ("bash", "poetry run ta runpod deploy host notaport\n", "Invalid value for 'port'"),
         ],
     )
     def test_reports_broken_example(self, lang: str, code: str, problem: str) -> None:

@@ -135,11 +135,6 @@ ftfy = ">=6.0"        # Unicode cleanup (mojibake, smart quotes) + NFKC before n
 nltk = "<3.10"
 
 [tool.poetry.group.dev.dependencies]
-# Not used directly (transitive). Held below their 2026-10-07 releases only
-# because Aikido safe-chain hides packages younger than its minimum age, which
-# crashes `poetry lock`; drop both pins once those releases age in.
-tomli = "<2.5"
-toolz = "<1.2"
 pytest = ">=8.0.0"
 pytest-cov = ">=4.0.0"
 black = ">=2.3.0"
@@ -303,7 +298,12 @@ markers = ["slow: marks tests as slow (deselected by default)"]
 # Any warning fails the run: fix it at its source (or, for a genuinely
 # third-party one, add a narrow "ignore:<message>:<Category>:<module>" entry
 # with a comment) rather than letting warnings accumulate.
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  # wandb 0.31 still imports the module opentelemetry 1.46 renamed to
+  # `opentelemetry.logs`. Drop this once wandb imports the new name.
+  'ignore:The opentelemetry\._logs module is deprecated:DeprecationWarning',
+]
 
 [tool.ruff]
 line-length = 100

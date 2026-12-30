@@ -9,7 +9,7 @@ set -euo pipefail
 [[ "${CLAUDE_CODE_REMOTE:-}" == "true" ]] || exit 0
 cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}"
 
-POETRY_VERSION="2.3.1"  # keep in step with .github/workflows/ci.yml
+POETRY_VERSION="2.4.3"  # keep in step with .github/workflows/ci.yml
 
 if ! command -v poetry >/dev/null 2>&1; then
   python3 -m pip install --quiet --user "poetry==${POETRY_VERSION}"
