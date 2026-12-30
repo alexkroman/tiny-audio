@@ -7,3 +7,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # One PR for all actions: codeql-action's init and analyze steps refuse to
+    # run at different versions, so bumping them in separate PRs fails both.
+    groups:
+      actions:
+        patterns: ["*"]

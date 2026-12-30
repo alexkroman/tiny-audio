@@ -137,9 +137,9 @@ is the recipe, and `poetry run python scripts/train.py` trains it. To layer your
 create `configs/experiments/<name>.yaml` (starting with `# @package _global_`) and pass
 `+experiments=<name>` (or `--experiment <name>` to the `ta` commands).
 
-| Default               | Encoder                      | Decoder             | Trains                          | Data       |
-| --------------------- | ---------------------------- | ------------------- | ------------------------------- | ---------- |
-| `configs/config.yaml` | Granite Speech 470M (frozen) | Qwen3-0.6B          | Projector + decoder (~604M)      | `multiasr` |
+| Default               | Encoder                      | Decoder    | Trains                      | Data       |
+| --------------------- | ---------------------------- | ---------- | --------------------------- | ---------- |
+| `configs/config.yaml` | Granite Speech 470M (frozen) | Qwen3-0.6B | Projector + decoder (~604M) | `multiasr` |
 
 ### Freeze Flags
 
@@ -298,4 +298,3 @@ normalization on both sides.
 ______________________________________________________________________
 
 [← Class 3: Evaluation](./3-evaluation-and-deployment.md) | [Glossary →](./5-glossary.md)
-

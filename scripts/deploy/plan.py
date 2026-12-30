@@ -46,7 +46,7 @@ from scripts.deploy.hub_sizes import (
     safetensors_params,
     vocab_table_params,
 )
-from scripts.deploy.pods import POD_PORTS, create_first_available, ssh_public_key
+from scripts.deploy.pods import POD_PORTS, launch
 from scripts.train_config import register_configs
 from scripts.utils import get_project_root
 
@@ -901,25 +901,17 @@ def provision_command(
         raise typer.Exit(1)
     print(f"candidates (smallest first): {', '.join(g for _, g in candidates[:max_attempts])}\n")
 
-    pubkey = ssh_public_key()
-
-    if dry_run:
-        return None
-
-    pod_id = create_first_available(
+    preset = f"-e {experiment} " if experiment else ""
+    return launch(
         name or _pod_name(experiment),
         [gpu_id for _, gpu_id in candidates[:max_attempts]],
         image=image,
         disk_gb=disk,
-        pubkey=pubkey,
+        dry_run=dry_run,
+        next_steps=lambda _: [
+            f"poetry run ta runpod train <ip> <port> {preset}--no-attach --session-name run1 -f"
+        ],
     )
-    print("\nNext:")
-    print(f"  poetry run ta runpod wait {pod_id}          # prints <ip> <port>")
-    print("  poetry run ta runpod deploy <ip> <port>")
-    preset = f"-e {experiment} " if experiment else ""
-    print(f"  poetry run ta runpod train <ip> <port> {preset}--no-attach --session-name run1 -f")
-    print(f"  runpodctl pod delete {pod_id}               # when finished\n")
-    return pod_id
 
 
 def wait_command(

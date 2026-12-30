@@ -101,7 +101,9 @@ class TestForwardPacking:
         self, model: ASRModel, monkeypatch: pytest.MonkeyPatch, attn: str
     ) -> dict[str, Any]:
         capture = _CapturingLM(model.language_model)
-        monkeypatch.setattr(model, "language_model", capture)
+        # Submodules live in `_modules`, not the instance `__dict__`, so undoing a
+        # `setattr` would delete the real decoder from the shared fixture (pytest >= 9.2).
+        monkeypatch.setitem(model._modules, "language_model", capture)
         monkeypatch.setattr(model, "_lm_accepts_skip_logits", True)
 
         def active(_config: object) -> str:
