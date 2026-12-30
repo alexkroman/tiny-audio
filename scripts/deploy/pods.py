@@ -2,7 +2,7 @@
 
 import json
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import typer
@@ -89,6 +89,33 @@ def create_first_available(
     raise typer.Exit(1)
 
 
+def launch(
+    pod_name: str,
+    gpu_ids: Sequence[str],
+    *,
+    image: str,
+    disk_gb: int,
+    dry_run: bool,
+    next_steps: Callable[[str], list[str]],
+) -> str | None:
+    """Create a pod and print what to run next: wait, deploy, `next_steps(pod_id)`, delete.
+
+    A dry run stops before creating anything (None), but still needs the SSH key.
+    """
+    pubkey = ssh_public_key()
+    if dry_run:
+        return None
+
+    pod_id = create_first_available(pod_name, gpu_ids, image=image, disk_gb=disk_gb, pubkey=pubkey)
+    print("\nNext:")
+    print(f"  poetry run ta runpod wait {pod_id}          # prints <ip> <port>")
+    print("  poetry run ta runpod deploy <ip> <port>")
+    for step in next_steps(pod_id):
+        print(f"  {step}")
+    print(f"  runpodctl pod delete {pod_id}               # when finished\n")
+    return pod_id
+
+
 def provision_serve_command(
     name: str | None, image: str, max_attempts: int, dry_run: bool
 ) -> str | None:
@@ -100,21 +127,14 @@ def provision_serve_command(
     print(f"\ninference pod: {SERVE_DISK_GB} GB disk, HTTP on port {SERVE_PORT}")
     print(f"candidates: {', '.join(candidates)}\n")
 
-    pubkey = ssh_public_key()
-    if dry_run:
-        return None
-
-    pod_id = create_first_available(
+    return launch(
         name or "tiny-audio-serve",
         candidates,
         image=image,
         disk_gb=SERVE_DISK_GB,
-        pubkey=pubkey,
+        dry_run=dry_run,
+        next_steps=lambda pod_id: [
+            "poetry run ta runpod serve <ip> <port> --no-attach",
+            f"# then: https://{pod_id}-{SERVE_PORT}.proxy.runpod.net",
+        ],
     )
-    print("\nNext:")
-    print(f"  poetry run ta runpod wait {pod_id}          # prints <ip> <port>")
-    print("  poetry run ta runpod deploy <ip> <port>")
-    print("  poetry run ta runpod serve <ip> <port> --no-attach")
-    print(f"  # then: https://{pod_id}-{SERVE_PORT}.proxy.runpod.net")
-    print(f"  runpodctl pod delete {pod_id}               # when finished\n")
-    return pod_id

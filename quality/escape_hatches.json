@@ -9,8 +9,7 @@
     "tiny_audio/asr_attention.py": 1
   },
   "nosec": {
-    "scripts/eval/build_ami_meetings.py": 1,
-    "scripts/eval/evaluators/asr.py": 1
+    "scripts/eval/build_ami_meetings.py": 1
   },
   "pyright: ignore": {
     "demo/app.py": 3,

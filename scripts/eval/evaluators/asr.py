@@ -2,14 +2,10 @@
 
 import base64
 import io
-import json
 import os
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Unpack, cast
 
@@ -73,6 +69,35 @@ else:
         _ELEVENLABS_AVAILABLE = True
     except ImportError:
         _ELEVENLABS_AVAILABLE = False
+
+
+# 524 is the Cloudflare timeout RunPod's proxy returns.
+_TRANSIENT_STATUSES = frozenset({429, 500, 502, 503, 504, 524})
+
+
+def _is_transient_http_error(exc: BaseException) -> bool:
+    """True for a rate limit, a 5xx, a timeout or a dropped connection.
+
+    Retried by the HTTP evaluators because the base Evaluator turns any
+    exception into an empty prediction: a RunPod proxy blip under `-w N` once
+    scored 35 test-other rows as 100% WER (3.1 -> 6.4).
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in _TRANSIENT_STATUSES
+    return isinstance(exc, httpx.TransportError)
+
+
+def _result_turns(result: Mapping[str, Any]) -> str:
+    """A `return_speakers` pipeline result as `<SPK_n>` turns.
+
+    An alignment or diarization error is raised, not scored as an unlabelled
+    transcript.
+    """
+    for key in ("timestamp_error", "diarization_error"):
+        if result.get(key):
+            msg = f"{key}: {result[key]}"
+            raise RuntimeError(msg)
+    return serialize_turns((w["speaker"], w["word"]) for w in result["words"])
 
 
 def print_generation_config(model: ASRModel, model_path: str) -> None:
@@ -342,18 +367,12 @@ class LocalEvaluator(Evaluator):
         """The pipeline's own diarization (`return_speakers=True`) as `<SPK_n>` turns.
 
         Whatever the checkpoint's pipeline does for speakers is what gets
-        scored -- the same call a user makes. An alignment or diarization
-        error is raised, not scored as an unlabelled transcript.
+        scored -- the same call a user makes.
         """
         start = time.time()
         result = self.pipe(audio, user_prompt=self.user_prompt, return_speakers=True)
         elapsed = time.time() - start
-        for key in ("timestamp_error", "diarization_error"):
-            if result.get(key):
-                msg = f"{key}: {result[key]}"
-                raise RuntimeError(msg)
-        text = serialize_turns((w["speaker"], w["word"]) for w in result["words"])
-        return text, elapsed, None
+        return _result_turns(result), elapsed, None
 
 
 class LocalStreamingEvaluator(Evaluator):
@@ -504,20 +523,8 @@ class EndpointEvaluator(Evaluator):
         if api_key:
             self.headers["authorization"] = f"Bearer {api_key}"
 
-    # Retried here because the base Evaluator turns any exception into an empty
-    # prediction: a RunPod proxy blip under `-w N` once scored 35 test-other rows
-    # as 100% WER (3.1 -> 6.4). 524 is the Cloudflare timeout the proxy returns.
-    _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504, 524})
-
-    @staticmethod
-    def _is_retryable(exc: BaseException) -> bool:
-        """True for a retryable HTTP status or a dropped connection."""
-        if isinstance(exc, httpx.HTTPStatusError):
-            return exc.response.status_code in EndpointEvaluator._RETRYABLE_STATUSES
-        return isinstance(exc, httpx.TransportError)
-
     @retry(
-        retry=retry_if_exception(_is_retryable),
+        retry=retry_if_exception(_is_transient_http_error),
         # ~90 s of backoff in total, long enough to ride out a proxy outage.
         stop=stop_after_attempt(8),
         wait=wait_exponential_jitter(multiplier=1.0, max=30.0),
@@ -555,14 +562,7 @@ class EndpointEvaluator(Evaluator):
             return text, time.time() - start, None
         result = self._run_job(wav_bytes, {"return_speakers": "true"})
         elapsed = time.time() - start
-        # Same as LocalEvaluator: a failed alignment or diarization is raised,
-        # not scored as an unlabelled transcript.
-        for key in ("timestamp_error", "diarization_error"):
-            if result.get(key):
-                msg = f"{key}: {result[key]}"
-                raise RuntimeError(msg)
-        text = serialize_turns((w["speaker"], w["word"]) for w in result["words"])
-        return text, elapsed, None
+        return _result_turns(result), elapsed, None
 
     def diarize(self, wav_bytes: bytes) -> tuple[npt.NDArray[np.float32], list[int]]:
         """The server's Nemotron activity (frames, 8) for `wav_bytes`, and its kept columns."""
@@ -882,26 +882,14 @@ class DeepgramEvaluator(Evaluator):
         return alternatives[0].transcript or "", elapsed, None
 
 
-class _SmallestHTTPError(RuntimeError):
-    """An HTTP error from Smallest.ai, keeping its status for the retry check."""
-
-    def __init__(self, status: int, body: str) -> None:
-        """Format the message with the first 200 characters of the response `body`."""
-        super().__init__(f"Smallest.ai HTTP {status}: {body[:200]}")
-        self.status = status
-
-
 class SmallestEvaluator(Evaluator):
     """Evaluator for the Smallest.ai Pulse pre-recorded STT API.
 
-    Plain urllib rather than the `smallestai` SDK: the endpoint is one POST of
-    raw WAV bytes, and stdlib keeps poetry.lock untouched.
+    Plain httpx rather than the `smallestai` SDK: the endpoint is one POST of
+    raw WAV bytes.
     """
 
     URL = "https://waves-api.smallest.ai/api/v1/pulse/get_text"
-    # 429 / 5xx retried here because the base Evaluator turns any exception into
-    # an empty prediction -- a rate limit under -w N would read as 100% WER rows.
-    _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
     def __init__(
         self,
@@ -916,35 +904,24 @@ class SmallestEvaluator(Evaluator):
         self.model = model
         self.language = language
 
-    @staticmethod
-    def _is_retryable(exc: BaseException) -> bool:
-        """True for a 429/5xx response, a connection error, or a timeout."""
-        if isinstance(exc, _SmallestHTTPError):
-            return exc.status in SmallestEvaluator._RETRYABLE_STATUSES
-        return isinstance(exc, (urllib.error.URLError, TimeoutError))
-
     @retry(
-        retry=retry_if_exception(_is_retryable),
+        retry=retry_if_exception(_is_transient_http_error),
         stop=stop_after_attempt(5),
         wait=wait_exponential_jitter(multiplier=1.0, max=30.0),
         reraise=True,
     )
     def _post(self, wav_bytes: bytes) -> dict[str, Any]:
         """POST the WAV bytes and return the decoded JSON payload (retried)."""
-        query = urllib.parse.urlencode({"model": self.model, "language": self.language})
-        request = urllib.request.Request(
-            f"{self.URL}?{query}",
-            data=wav_bytes,
-            method="POST",
+        response = httpx.post(
+            self.URL,
+            params={"model": self.model, "language": self.language},
+            content=wav_bytes,
             headers={"Authorization": f"Bearer {self.api_key}", "Content-Type": "audio/wav"},
+            timeout=120,
         )
-        try:
-            # B310 guards file:// schemes; the URL is the fixed https constant above.
-            with urllib.request.urlopen(request, timeout=120) as response:  # nosec B310
-                payload: dict[str, Any] = json.loads(response.read())
-                return payload
-        except urllib.error.HTTPError as e:
-            raise _SmallestHTTPError(e.code, e.read().decode(errors="replace")) from e
+        response.raise_for_status()
+        payload: dict[str, Any] = response.json()
+        return payload
 
     def transcribe(self, audio: object) -> Transcription:
         """Transcribe one clip, raising if the payload's status is not "success"."""
